@@ -1,0 +1,4 @@
+PyAudioWPatch==0.2.12.8
+Pillow==12.2.0
+pystray==0.19.5
+keyring==25.7.0
