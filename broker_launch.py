@@ -97,21 +97,42 @@ def invite_url(application):
     return f"https://discord.com/oauth2/authorize?{query}"
 
 
+def app_shortcuts(shell, folder):
+    directory = Path(shell.SpecialFolders(folder))
+    script_argument = f'"{PROJECT / "bot_control.pyw"}"'.casefold()
+    paths = [directory / "PC音声 Bot.lnk", directory / "DiscordAudioBot.lnk"]
+    owned = []
+    for path in paths:
+        if path.is_file():
+            shortcut = shell.CreateShortcut(str(path))
+            if (Path(shortcut.TargetPath) == PYTHON.with_name("pythonw.exe")
+                    and script_argument in (shortcut.Arguments or "").casefold()):
+                owned.append(path)
+    return paths, owned
+
+
+def startup_registered():
+    from win32com.client import Dispatch
+
+    shell = Dispatch("WScript.Shell")
+    _, owned = app_shortcuts(shell, "Startup")
+    return bool(owned)
+
+
 def install_shortcuts(startup):
     from win32com.client import Dispatch
 
     shell = Dispatch("WScript.Shell")
     script = PROJECT / "bot_control.pyw"
     for folder, flags in [("Desktop", "--start"), ("Startup", "--background --start")]:
+        paths, owned = app_shortcuts(shell, folder)
         if folder == "Startup" and not startup:
-            break
-        directory = Path(shell.SpecialFolders(folder))
-        path = directory / "DiscordAudioBot.lnk"
-        legacy = directory / "PC音声 Bot.lnk"
-        if legacy.is_file() and f'"{script}"' in shell.CreateShortcut(str(legacy)).Arguments:
-            path = legacy
+            for path in owned:
+                path.unlink(missing_ok=True)
+            continue
+        path = owned[0] if owned else paths[-1]
         shortcut = shell.CreateShortcut(str(path))
-        shortcut.TargetPath = str(PROJECT / ".venv" / "Scripts" / "pythonw.exe")
+        shortcut.TargetPath = str(PYTHON.with_name("pythonw.exe"))
         shortcut.Arguments = f'"{script}" {flags}'
         shortcut.WorkingDirectory = str(PROJECT)
         shortcut.Description = "Stream Windows audio to a Discord voice channel"
@@ -237,6 +258,9 @@ def main():
         return 0
     if mode == "shortcuts":
         install_shortcuts("--startup" in sys.argv[2:])
+        return 0
+    if mode == "startup-status":
+        print(int(startup_registered()))
         return 0
     if mode in {"ensure", "register"}:
         if mode == "register" or not (read_token() or "").strip():

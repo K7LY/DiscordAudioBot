@@ -40,6 +40,10 @@ Name: "startup"; Description: "{cm:StartAtSignIn}"; Flags: unchecked
 Source: "{#Payload}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "\runtime\python\Scripts\*,*\__pycache__\*,*.pyc"
 Source: "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip"; DestDir: "{app}\runtime\ffmpeg"; DestName: "ffmpeg-9.1-essentials_build.zip"; ExternalSize: 119467219; Hash: "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd"; Flags: external download extractarchive ignoreversion recursesubdirs createallsubdirs
 
+[InstallDelete]
+Type: files; Name: "{autodesktop}\DiscordAudioBot.lnk"; Tasks: not desktop; Check: OwnsShortcut('{autodesktop}\DiscordAudioBot.lnk')
+Type: files; Name: "{userstartup}\DiscordAudioBot.lnk"; Tasks: not startup; Check: OwnsShortcut('{userstartup}\DiscordAudioBot.lnk')
+
 [Icons]
 Name: "{group}\DiscordAudioBot"; Filename: "{app}\runtime\python\pythonw.exe"; Parameters: "-B ""{app}\bot_control.pyw"" --start"; WorkingDir: "{app}"
 Name: "{group}\DiscordAudioBot Setup"; Filename: "{app}\runtime\python\pythonw.exe"; Parameters: "-B ""{app}\Setup.pyw"""; WorkingDir: "{app}"
@@ -48,3 +52,25 @@ Name: "{userstartup}\DiscordAudioBot"; Filename: "{app}\runtime\python\pythonw.e
 
 [Run]
 Filename: "{app}\runtime\python\pythonw.exe"; Parameters: "-B ""{app}\Setup.pyw"""; WorkingDir: "{app}"; Description: "{cm:OpenSettings}"; Flags: postinstall nowait skipifsilent
+
+[Code]
+function OwnsShortcut(Path: String): Boolean;
+var
+  Shell, Shortcut: Variant;
+  ShortcutTarget, ShortcutArguments: String;
+begin
+  Result := False;
+  Path := ExpandConstant(Path);
+  if not FileExists(Path) then
+    Exit;
+  try
+    Shell := CreateOleObject('WScript.Shell');
+    Shortcut := Shell.CreateShortcut(Path);
+    ShortcutTarget := Shortcut.TargetPath;
+    ShortcutArguments := Shortcut.Arguments;
+    Result := (CompareText(ShortcutTarget, ExpandConstant('{app}\runtime\python\pythonw.exe')) = 0)
+      and (Pos(UpperCase(ExpandConstant('"{app}\bot_control.pyw"')), UpperCase(ShortcutArguments)) > 0);
+  except
+    Log('Could not inspect shortcut: ' + Path);
+  end;
+end;

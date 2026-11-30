@@ -40,8 +40,8 @@ def run_step(args, failure):
 def prepare_dependencies(report):
     if BUNDLED:
         return
-    if sys.version_info < (3, 10):
-        raise RuntimeError("Tkinter付きのPython 3.10以降でセットアップを開き直してください。")
+    if sys.version_info < (3, 11):
+        raise RuntimeError("Tkinter付きのPython 3.11以降でセットアップを開き直してください。")
     report("Node.jsとFFmpegを確認しています…")
     node = shutil.which("node.exe")
     ffmpeg = shutil.which("ffmpeg.exe")
@@ -60,6 +60,8 @@ def prepare_dependencies(report):
         report("Pythonの実行環境を作っています…")
         console_python = Path(sys.executable).with_name("python.exe")
         run_step([str(console_python), "-m", "venv", str(VENV)], "Python環境を作成できませんでした。")
+    if run_command([str(PYTHON), "-c", "import sys; sys.exit(sys.version_info < (3, 11))"], timeout=15).returncode:
+        raise RuntimeError("既存の .venv をPython 3.11以降で作り直すか、EXE版を使ってください。")
 
     version_check = """from importlib.metadata import version
 from pathlib import Path
@@ -122,9 +124,9 @@ class SetupWindow:
             panel, text="Discordの開発者モードで、チャンネルを右クリックしてIDをコピー。",
         ).grid(sticky="w")
 
-        self.startup = tk.BooleanVar()
+        self.startup = tk.BooleanVar(value=self.read_startup_setting())
         startup_option = ttk.Checkbutton(
-            panel, text="Windowsサインイン時の自動起動を登録", variable=self.startup,
+            panel, text="Windowsサインイン時に自動起動する", variable=self.startup,
         )
         if not BUNDLED:
             startup_option.grid(sticky="w", pady=(14, 2))
@@ -139,6 +141,15 @@ class SetupWindow:
         finish.grid(sticky="e")
         self.controls = (token_field, invite, channel_field, startup_option, run_option, finish)
         root.after(100, self.poll)
+
+    def read_startup_setting(self):
+        if BUNDLED or not PYTHON.is_file():
+            return False
+        try:
+            result = run_command([str(PYTHON), "-B", str(PROJECT / "broker_launch.py"), "startup-status"], timeout=5)
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        return result.returncode == 0 and result.stdout.strip() == "1"
 
     def close(self):
         if not self.busy:

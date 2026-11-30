@@ -10,6 +10,8 @@ Windowsの通知領域から操作でき、サインイン時に自動起動す�
 
 Windows 10／11 x64で **`DiscordAudioBot-Setup.exe`** を実行する。PythonとNode.jsはインストーラーに同梱され、FFmpegはインストール中に配布元からダウンロードされる。Windowsへのサインイン時に起動したい場合は、インストール画面で自動起動を選ぶ。
 
+インストーラーを再実行して自動起動やデスクトップアイコンのチェックを外すと、そのインストールが作成したショートカットを解除できる。
+
 インストールが完了したら初期設定画面を開く。あとから開き直す場合は、スタートメニューの **DiscordAudioBot Setup** を選ぶ。
 
 ### Botの初期設定
@@ -23,7 +25,7 @@ Windows 10／11 x64で **`DiscordAudioBot-Setup.exe`** を実行する。Python�
 
 ### ソースから起動する
 
-Windowsに [Node.js](https://nodejs.org/) 22.12以降、[Python](https://www.python.org/downloads/windows/) 3.10以降（Tkinter付き）、[FFmpeg](https://ffmpeg.org/download.html#build-windows)（libopus対応）を入れる。Node.jsとFFmpegをPATHに登録し、[Setup.pyw](./Setup.pyw) を開くとプロジェクトの依存パッケージをインストールできる。依存パッケージの導入後は `.\Start-PC-Audio.cmd` からコンソールで動かすこともできる。
+Windowsに [Node.js](https://nodejs.org/) 22.12以降、[Python](https://www.python.org/downloads/windows/) 3.11以降（Tkinter付き）、[FFmpeg](https://ffmpeg.org/download.html#build-windows)（libopus対応）を入れる。Node.jsとFFmpegをPATHに登録し、[Setup.pyw](./Setup.pyw) を開くとプロジェクトの依存パッケージをインストールできる。既存の `.venv` がPython 3.10の場合は、Python 3.11以降で作り直す。依存パッケージの導入後は `.\Start-PC-Audio.cmd` からコンソールで動かすこともできる。
 
 ## 利用例
 
