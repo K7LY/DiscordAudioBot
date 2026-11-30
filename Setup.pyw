@@ -13,10 +13,10 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 import webbrowser
 
-PROJECT = Path(__file__).resolve().parent
+from broker_launch import BUNDLED, CONFIG_DIR, PROJECT, PYTHON
+
 VENV = PROJECT / ".venv"
-PYTHON = VENV / "Scripts" / "python.exe"
-CONFIG = Path(os.environ["LOCALAPPDATA"]) / "DiscordPcAudioBridge" / "config.json"
+CONFIG = CONFIG_DIR / "config.json"
 DEVELOPER_PORTAL = "https://discord.com/developers/applications"
 
 
@@ -38,6 +38,8 @@ def run_step(args, failure):
 
 
 def prepare_dependencies(report):
+    if BUNDLED:
+        return
     if sys.version_info < (3, 10):
         raise RuntimeError("Tkinter付きのPython 3.10以降でセットアップを開き直してください。")
     report("Node.jsとFFmpegを確認しています…")
@@ -124,7 +126,8 @@ class SetupWindow:
         startup_option = ttk.Checkbutton(
             panel, text="Windowsサインイン時の自動起動を登録", variable=self.startup,
         )
-        startup_option.grid(sticky="w", pady=(14, 2))
+        if not BUNDLED:
+            startup_option.grid(sticky="w", pady=(14, 2))
         self.run_after = tk.BooleanVar(value=True)
         run_option = ttk.Checkbutton(
             panel, text="セットアップ完了後にBotを開く", variable=self.run_after,
@@ -160,7 +163,7 @@ class SetupWindow:
             prepare_dependencies(lambda message: self.events.put(("progress", message)))
             self.events.put(("progress", "Discordに設定を確認しています…"))
             output = run_command(
-                [str(PYTHON), str(PROJECT / "broker_launch.py"), "setup"],
+                [str(PYTHON), "-B", str(PROJECT / "broker_launch.py"), "setup"],
                 data=json.dumps(payload), timeout=45,
             )
             try:
@@ -194,15 +197,16 @@ class SetupWindow:
                     if self.run_after.get():
                         try:
                             subprocess.Popen(
-                                [str(PYTHON.with_name("pythonw.exe")), str(PROJECT / "bot_control.pyw"), "--start"],
+                                [str(PYTHON.with_name("pythonw.exe")), "-B", str(PROJECT / "bot_control.pyw"), "--start"],
                                 cwd=PROJECT, creationflags=subprocess.CREATE_NO_WINDOW,
                             )
                         except OSError:
-                            self.status.set("設定は保存されました。デスクトップのショートカットからBotを開いてください。")
+                            self.status.set("設定は保存されました。ショートカットからBotを開いてください。")
                             self.root.after(100, self.poll)
                             return
+                    location = "スタートメニューからBotを起動できます。" if BUNDLED else "デスクトップにショートカットを作成しました。"
                     messagebox.showinfo(
-                        "DiscordAudioBot", "デスクトップにショートカットを作成しました。\n"
+                        "DiscordAudioBot", location + "\n"
                         "Botがすでに起動中の場合は、停止してから起動し直すと新しい設定が反映されます。",
                         parent=self.root,
                     )

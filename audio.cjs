@@ -1,12 +1,28 @@
 const { spawn } = require('node:child_process');
+const { existsSync, readdirSync } = require('node:fs');
 const { join } = require('node:path');
+
+const runtime = join(__dirname, 'runtime');
+const portablePython = join(runtime, 'python', 'python.exe');
+const bundled = existsSync(portablePython);
+
+function encoderPath() {
+  if (!bundled) return 'ffmpeg';
+  const root = join(runtime, 'ffmpeg');
+  for (const folder of readdirSync(root)) {
+    const candidate = join(root, folder, 'bin', 'ffmpeg.exe');
+    if (existsSync(candidate)) return candidate;
+  }
+  throw new Error('FFmpeg is missing. Run the DiscordAudioBot installer again.');
+}
 
 function startAudio(onAudio, onError) {
   const env = { ...process.env };
   delete env.PC_AUDIO_BOT_TOKEN;
   const options = { env, windowsHide: true };
-  const capture = spawn(join(__dirname, '.venv', 'Scripts', 'python.exe'),
-    ['-u', join(__dirname, 'capture.py')], { ...options, stdio: ['ignore', 'pipe', 'pipe'] });
+  const python = bundled ? portablePython : join(__dirname, '.venv', 'Scripts', 'python.exe');
+  const capture = spawn(python,
+    ['-B', '-u', join(__dirname, 'capture.py')], { ...options, stdio: ['ignore', 'pipe', 'pipe'] });
   let encoder;
   let stopped = false;
   let header = Buffer.alloc(0);
@@ -34,7 +50,7 @@ function startAudio(onAudio, onError) {
     capture.stdout.off('data', readHeader);
     try {
       const device = JSON.parse(header.subarray(0, newline).toString());
-      encoder = spawn('ffmpeg', [
+      encoder = spawn(encoderPath(), [
         '-hide_banner', '-loglevel', 'error', '-probesize', '32', '-analyzeduration', '0',
         '-f', 's16le', '-ar', String(device.rate), '-ac', String(device.channels), '-i', 'pipe:0',
         '-ar', '48000', '-ac', '2', '-c:a', 'libopus', '-b:a', '96k', '-frame_duration', '20',

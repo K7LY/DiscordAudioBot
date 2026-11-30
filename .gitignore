@@ -9,3 +9,5 @@ __pycache__/
 config.json
 secret-broker-path.txt
 token.txt
+build/
+dist/

@@ -20,6 +20,9 @@ SECRET_NAME = "discord_pc_audio_bot_token"
 KEYRING_SERVICE = "DiscordAudioBot"
 PROJECT = Path(__file__).resolve().parent
 CONFIG_DIR = Path(os.environ["LOCALAPPDATA"]) / "DiscordPcAudioBridge"
+BUNDLED = (PROJECT / "runtime" / "python" / "python.exe").is_file()
+PYTHON = PROJECT / "runtime" / "python" / "python.exe" if BUNDLED else PROJECT / ".venv" / "Scripts" / "python.exe"
+NODE = str(PROJECT / "runtime" / "node" / "node.exe") if BUNDLED else "node"
 
 
 @cache
@@ -141,7 +144,8 @@ def configure(action, payload):
         pending.replace(CONFIG_DIR / "config.json")
     finally:
         pending.unlink(missing_ok=True)
-    install_shortcuts(payload.get("startup", False))
+    if not BUNDLED:
+        install_shortcuts(payload.get("startup", False))
     return channel["name"]
 
 
@@ -168,7 +172,7 @@ def start_bot(token, *, channel_id=None):
         env["PC_AUDIO_CHANNEL_ID"] = channel_id
         env["PC_AUDIO_MANAGED"] = "1"
     return subprocess.Popen(
-        ["node", str(PROJECT / "bot.cjs")],
+        [NODE, str(PROJECT / "bot.cjs")],
         env=env,
         stdin=subprocess.PIPE if managed else None,
         stdout=subprocess.PIPE,
