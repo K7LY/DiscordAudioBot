@@ -1,4 +1,4 @@
-const { ChannelType, Client, Events, GatewayIntentBits, PermissionFlagsBits, User } = require('discord.js');
+const { ChannelType, Client, Events, GatewayIntentBits, User } = require('discord.js');
 const { appendFileSync, renameSync, statSync } = require('node:fs');
 const { join } = require('node:path');
 const {
@@ -23,21 +23,6 @@ function diagnostic(message, cause) {
     // A log failure must not interrupt playback.
   }
   console.log(detail);
-}
-
-async function printInvite() {
-  const response = await fetch('https://discord.com/api/v10/oauth2/applications/@me', {
-    headers: { Authorization: `Bot ${token}` },
-  });
-  if (!response.ok) throw new Error(`Discord bot token check failed (HTTP ${response.status}).`);
-  const application = await response.json();
-  const params = new URLSearchParams({
-    client_id: application.id,
-    integration_type: '0',
-    scope: 'bot',
-    permissions: String(PermissionFlagsBits.ViewChannel | PermissionFlagsBits.Connect | PermissionFlagsBits.Speak),
-  });
-  console.log(`https://discord.com/oauth2/authorize?${params}`);
 }
 
 async function run() {
@@ -252,8 +237,7 @@ async function run() {
 
 async function main() {
   if (!token) throw new Error('Run the Windows launcher to configure your bot token.');
-  if (process.argv.includes('--invite')) await printInvite();
-  else await run();
+  await run();
 }
 
 main().catch(error => {

@@ -6,25 +6,12 @@ Windowsの通知領域から操作でき、サインイン時に自動起動す�
 
 ## セットアップ
 
-1. Windowsに **Node.js 22.12以降**、**Python 3.10以降**（Tkinter付き）、**FFmpeg**（libopus対応）を用意する。`node`、`python`、`ffmpeg` はPATHに登録しておく。
-2. リポジトリをクローンし、プロジェクトのディレクトリで以下を実行する。
-
-   ```powershell
-   npm.cmd ci
-   python -m venv .venv
-   .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-   ```
-
-3. [Discord Developer Portal](https://discord.com/developers/applications) で **New Application** を選び、個人所有のアプリを作る。**Bot → Reset Token** でトークンを発行してコピーする。
-4. `.\Start-PC-Audio.cmd -ConfigureOnly` を実行し、伏字の入力欄にトークンを貼り付ける。トークンはWindows資格情報マネージャーに保存される。ブラウザーにBotの招待ページが開いたら、自分が管理するサーバーに追加する。
-5. Discordの **ユーザー設定 → 詳細設定 → 開発者モード** をオンにする。使いたいボイスチャンネルを右クリックし、**チャンネルIDをコピー** を選んで起動ウィンドウに貼り付ける。そのチャンネルでBotに **チャンネルを見る**、**接続**、**発言** を許可する。
-6. デスクトップにショートカットを作る。Windowsへのサインイン時にも起動したければ `-Startup` を付ける。
-
-   ```powershell
-   .\Install-Shortcuts.ps1
-   # サインイン時の自動起動も設定する場合
-   .\Install-Shortcuts.ps1 -Startup
-   ```
+1. Windowsに [Node.js](https://nodejs.org/) **22.12以降**、[Python](https://www.python.org/downloads/windows/) **3.10以降**（Tkinter付き）、[FFmpeg](https://ffmpeg.org/download.html#build-windows)（libopus対応）を用意する。Node.jsとFFmpegはPATHに登録しておく。
+2. リポジトリをクローンするかZIPを展開し、使い続けるフォルダーに置く。**[Setup.pyw](./Setup.pyw)** をダブルクリックする。開かない場合は、右クリックの **プログラムから開く** でPythonを選ぶ。
+3. **DiscordでBotを作成** を押し、Discord Developer Portalで個人所有のアプリを作る。**Bot → Reset Token** でトークンを発行してコピーする。
+4. 伏字の欄にトークンを貼り付け、**Botの招待ページを開く** を押す。ブラウザーで自分が管理するサーバーにBotを追加する。
+5. Discordの **ユーザー設定 → 詳細設定 → 開発者モード** をオンにする。使いたいボイスチャンネルを右クリックして **チャンネルIDをコピー** し、セットアップ画面に貼り付ける。そのチャンネルでBotに **チャンネルを見る**、**接続**、**発言** を許可する。
+6. 自動起動が必要ならチェックを入れ、**設定を保存してセットアップ** を押す。プロジェクトの依存パッケージとデスクトップのショートカットはセットアップが用意する。トークンはWindows資格情報マネージャーに保存される。
 
 デスクトップの **DiscordAudioBot** を開くと待機を始める。通知領域のアイコンをクリックすると操作画面を開ける。画面を閉じると通知領域に戻り、右クリックメニューの **終了** でアプリを終了する。ショートカットを作らず、`.\Start-PC-Audio.cmd` からコンソールで動かすこともできる。
 
@@ -36,7 +23,7 @@ Windowsの通知領域から操作でき、サインイン時に自動起動す�
 
 - マイクは取り込まない。流したいアプリがWindowsの既定の再生デバイスに出力していることを確認する。既定の出力先を変えたら配信を再開して取り込み直す。
 - 配信中はチャンネルにいる人がPC音を聞ける。PC上のDiscordで同じチャンネルを聞く場合は、Botをミュートして音の回り込みを防ぐ。
-- チャンネル変更は `.\Start-PC-Audio.cmd -Configure -ConfigureOnly`、トークン更新は `.\Start-PC-Audio.cmd -RegisterToken`。設定を変えたらBotを停止して起動し直す。
+- チャンネル変更やトークン更新は `Setup.pyw` をもう一度開く。今のトークンを使う場合はトークン欄を空欄のままにする。設定を変えたらBotを停止して起動し直す。
 - チャンネル設定と診断ログは `%LOCALAPPDATA%\DiscordPcAudioBridge` に保存される。接続や音声取り込みのトラブルは `diagnostics.log` で確認できる。
 - 既存のCodex Secret Brokerを使う場合は、ユーザー環境変数 `DISCORD_AUDIO_BOT_SECRET_BROKER_DIR`、または同じユーザー領域の `secret-broker-path.txt` に、`scripts` を含むSecret Brokerのルートのパスを指定する。
 

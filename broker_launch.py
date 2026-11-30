@@ -2,15 +2,19 @@
 
 from functools import cache
 from importlib import import_module
+import json
 import msvcrt
 import os
 import secrets
 import subprocess
 import sys
+from tempfile import NamedTemporaryFile
 import threading
 import webbrowser
 from pathlib import Path
 from urllib.parse import urlencode
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
 
 SECRET_NAME = "discord_pc_audio_bot_token"
 KEYRING_SERVICE = "DiscordAudioBot"
@@ -54,8 +58,91 @@ def read_token():
 def get_token():
     token = (read_token() or "").strip()
     if not token:
-        raise RuntimeError("Bot token unavailable. Run Start-PC-Audio.cmd -RegisterToken.")
+        raise RuntimeError("Bot token unavailable. Open Setup.pyw to register a token.")
     return token
+
+
+def save_token(token):
+    broker = load_broker()
+    if broker is None:
+        windows_keyring().set_password(KEYRING_SERVICE, SECRET_NAME, token)
+    else:
+        broker[1].set_secret(SECRET_NAME, token)
+
+
+def discord_get(path, token):
+    request = Request(f"https://discord.com/api/v10{path}", headers={
+        "User-Agent": "DiscordAudioBot/0.1",
+    })
+    request.add_unredirected_header("Authorization", f"Bot {token}")
+    try:
+        with urlopen(request, timeout=15) as response:
+            return json.load(response)
+    except HTTPError as error:
+        if error.code == 401:
+            raise RuntimeError("Discord rejected the bot token. Check or regenerate it.") from None
+        if path.startswith("/channels/") and error.code in {403, 404}:
+            raise RuntimeError("Discord cannot open this channel. Check the channel ID and invite the bot first.") from None
+        raise RuntimeError(f"Discord API returned HTTP {error.code}.") from None
+    except (URLError, TimeoutError):
+        raise RuntimeError("Could not contact Discord. Check your connection and try again.") from None
+
+
+def invite_url(application):
+    permissions = 1024 | 1048576 | 2097152  # View Channel, Connect, Speak
+    query = urlencode(dict(client_id=application["id"], integration_type=0, scope="bot", permissions=permissions))
+    return f"https://discord.com/oauth2/authorize?{query}"
+
+
+def install_shortcuts(startup):
+    from win32com.client import Dispatch
+
+    shell = Dispatch("WScript.Shell")
+    script = PROJECT / "bot_control.pyw"
+    for folder, flags in [("Desktop", "--start"), ("Startup", "--background --start")]:
+        if folder == "Startup" and not startup:
+            break
+        directory = Path(shell.SpecialFolders(folder))
+        path = directory / "DiscordAudioBot.lnk"
+        legacy = directory / "PC音声 Bot.lnk"
+        if legacy.is_file() and f'"{script}"' in shell.CreateShortcut(str(legacy)).Arguments:
+            path = legacy
+        shortcut = shell.CreateShortcut(str(path))
+        shortcut.TargetPath = str(PROJECT / ".venv" / "Scripts" / "pythonw.exe")
+        shortcut.Arguments = f'"{script}" {flags}'
+        shortcut.WorkingDirectory = str(PROJECT)
+        shortcut.Description = "Stream Windows audio to a Discord voice channel"
+        shortcut.IconLocation = str(Path(os.environ["SystemRoot"]) / "System32" / "mmsys.cpl") + ",0"
+        shortcut.Save()
+
+
+def configure(action, payload):
+    new_token = payload.get("token", "").strip()
+    token = new_token or get_token()
+    application = discord_get("/oauth2/applications/@me", token)
+    if not application.get("owner") or application.get("team"):
+        raise RuntimeError("Create a Discord application owned by your individual account.")
+    if action == "invite":
+        return invite_url(application)
+
+    channel_id = payload["channel_id"]
+    if not channel_id.isascii() or not channel_id.isdecimal() or not 17 <= len(channel_id) <= 20:
+        raise RuntimeError("Enter a Discord voice channel ID.")
+    channel = discord_get(f"/channels/{channel_id}", token)
+    if channel.get("type") != 2:
+        raise RuntimeError("Choose a Discord voice channel.")
+    if new_token:
+        save_token(new_token)
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(mode="w", encoding="utf-8", dir=CONFIG_DIR, delete=False) as config:
+        json.dump({"channelId": channel_id}, config)
+    pending = Path(config.name)
+    try:
+        pending.replace(CONFIG_DIR / "config.json")
+    finally:
+        pending.unlink(missing_ok=True)
+    install_shortcuts(payload.get("startup", False))
+    return channel["name"]
 
 
 def redact(data, token):
@@ -74,14 +161,14 @@ def acquire_lock(name):
     return lock
 
 
-def start_bot(token, args=(), *, channel_id=None):
+def start_bot(token, *, channel_id=None):
     env = {**os.environ, "PC_AUDIO_BOT_TOKEN": token}
     managed = channel_id is not None
     if managed:
         env["PC_AUDIO_CHANNEL_ID"] = channel_id
         env["PC_AUDIO_MANAGED"] = "1"
     return subprocess.Popen(
-        ["node", str(PROJECT / "bot.cjs"), *args],
+        ["node", str(PROJECT / "bot.cjs")],
         env=env,
         stdin=subprocess.PIPE if managed else None,
         stdout=subprocess.PIPE,
@@ -128,11 +215,25 @@ def register():
         root.destroy()
     if not token or not token.strip():
         raise SystemExit("Bot token registration canceled.")
-    windows_keyring().set_password(KEYRING_SERVICE, SECRET_NAME, token.strip())
+    save_token(token.strip())
 
 
 def main():
     mode = sys.argv[1]
+    if mode == "setup":
+        payload = json.load(sys.stdin)
+        try:
+            result = configure(payload.pop("action"), payload)
+        except Exception as error:
+            token = payload.get("token", "").strip()
+            detail = redact(str(error).encode("utf-8"), token).decode("utf-8")
+            print(json.dumps({"error": detail}))
+            return 1
+        print(json.dumps({"result": result}))
+        return 0
+    if mode == "shortcuts":
+        install_shortcuts("--startup" in sys.argv[2:])
+        return 0
     if mode in {"ensure", "register"}:
         if mode == "register" or not (read_token() or "").strip():
             register()
@@ -141,7 +242,8 @@ def main():
 
     token = get_token()
     if mode == "invite":
-        return relay_output(token, ("--invite",))
+        print(invite_url(discord_get("/oauth2/applications/@me", token)))
+        return 0
     lock = acquire_lock("bot.lock")
     if lock is None:
         raise SystemExit("PC Audio Bot is already running.")
@@ -149,8 +251,8 @@ def main():
         return relay_output(token)
 
 
-def relay_output(token, args=()):
-    with start_bot(token, args) as bot:
+def relay_output(token):
+    with start_bot(token) as bot:
         try:
             for line in bot.stdout:
                 sys.stdout.buffer.write(redact(line, token))
