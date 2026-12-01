@@ -1,4 +1,4 @@
-const { ChannelType, Client, Events, GatewayIntentBits, User } = require('discord.js');
+const { ChannelType, Client, Events, GatewayIntentBits, RESTJSONErrorCodes, Routes, User } = require('discord.js');
 const { appendFileSync, renameSync, statSync } = require('node:fs');
 const { join } = require('node:path');
 const {
@@ -32,7 +32,10 @@ async function run() {
   const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates] });
   let channel;
   let listenerId;
+  let listenerChannelId;
   let listenerPresent = false;
+  let presenceCheck;
+  let retryPresenceAfter = 0;
   let session;
   let interval;
   let retryAfter = 0;
@@ -43,9 +46,12 @@ async function run() {
     const current = session;
     session = undefined;
     if (!current) return;
-    current.stopAudio?.();
     current.player.stop(true);
-    if (current.connection.state.status !== VoiceConnectionStatus.Destroyed) current.connection.destroy();
+    try {
+      if (current.connection.state.status !== VoiceConnectionStatus.Destroyed) current.connection.destroy();
+    } finally {
+      current.stopAudio?.();
+    }
   }
 
   function shutdown() {
@@ -58,7 +64,41 @@ async function run() {
   }
 
   function canStream() {
-    return gatewayAvailable && channel.guild.available;
+    return gatewayAvailable && channel.guild?.available;
+  }
+
+  function invalidatePresence() {
+    listenerChannelId = undefined;
+    presenceCheck = undefined;
+    retryPresenceAfter = 0;
+    stop();
+  }
+
+  async function confirmPresence() {
+    // An uncached REST lookup cannot reuse a voice state from before the outage.
+    const lookup = client.rest.get(Routes.guildVoiceState(channel.guildId, listenerId));
+    presenceCheck = lookup;
+    let observedChannelId = null;
+    let failure;
+    try {
+      const state = await lookup;
+      observedChannelId = state.channel_id;
+    } catch (error) {
+      if (error.code !== RESTJSONErrorCodes.UnknownVoiceState) failure = error;
+    }
+    if (closing || presenceCheck !== lookup) return;
+    presenceCheck = undefined;
+    if (!canStream()) {
+      invalidatePresence();
+      return;
+    }
+    if (failure) {
+      retryPresenceAfter = Date.now() + 5000;
+      diagnostic('Discord voice presence check failed.', failure);
+      return;
+    }
+    listenerChannelId = observedChannelId ?? null;
+    refresh();
   }
 
   function connect() {
@@ -120,8 +160,16 @@ async function run() {
   }
 
   function reconcile() {
-    if (!channel || !listenerId || closing || !canStream()) return;
-    const present = channel.guild.voiceStates.cache.get(listenerId)?.channelId === channel.id;
+    if (!channel || !listenerId || closing) return;
+    if (!canStream()) {
+      invalidatePresence();
+      return;
+    }
+    if (listenerChannelId === undefined) {
+      if (!presenceCheck && Date.now() >= retryPresenceAfter) confirmPresence().catch(fatal);
+      return;
+    }
+    const present = listenerChannelId === channel.id;
     if (present !== listenerPresent) {
       listenerPresent = present;
       retryAfter = 0;
@@ -172,9 +220,23 @@ async function run() {
 
   client.on('error', fatal);
   client.on(Events.VoiceStateUpdate, (previous, next) => {
-    if (next.id === listenerId && next.guild.id === channel?.guild.id && previous.channelId !== next.channelId) {
-      refresh();
+    if (closing || !channel || next.id !== listenerId || next.guild.id !== channel.guildId || !canStream()) return;
+    if (listenerChannelId === undefined) {
+      // If presence changed during the request, discard its potentially older result.
+      if (previous.channelId === next.channelId) return;
+      presenceCheck = undefined;
+    } else {
+      listenerChannelId = next.channelId;
     }
+    refresh();
+  });
+  client.on(Events.GuildUnavailable, guild => {
+    if (guild.id !== channel?.guildId) return;
+    invalidatePresence();
+    diagnostic('Discord guild unavailable.');
+  });
+  client.on(Events.GuildAvailable, guild => {
+    if (guild.id === channel?.guildId) refresh();
   });
   client.on(Events.ChannelUpdate, (_, updated) => {
     if (updated.id !== channel?.id) return;
@@ -187,13 +249,12 @@ async function run() {
   function gatewayLost(event) {
     if (!gatewayAvailable) return;
     gatewayAvailable = false;
-    if (session) diagnostic(`Discord gateway interrupted${event?.code ? ` (code ${event.code})` : ''}.`);
+    const wasStreaming = Boolean(session);
+    invalidatePresence();
+    if (wasStreaming) diagnostic(`Discord gateway interrupted${event?.code ? ` (code ${event.code})` : ''}.`);
   }
   function gatewayRestored() {
-    if (!gatewayAvailable && session) {
-      session.voiceSince = Date.now();
-      diagnostic('Discord gateway recovered.');
-    }
+    if (!gatewayAvailable && listenerPresent) diagnostic('Discord gateway recovered.');
     gatewayAvailable = true;
     refresh();
   }
