@@ -20,6 +20,7 @@ async function startHarness() {
   };
   const lookups = [];
   const sessions = [];
+  const timers = new Set();
   let client;
   let tick;
   let clock = 1000;
@@ -65,6 +66,7 @@ async function startHarness() {
       startAudio() {
         const session = sessions.at(-1);
         session.capturing = true;
+        session.player.state.status = AudioPlayerStatus.Playing;
         return () => { session.capturing = false; };
       },
     },
@@ -75,12 +77,27 @@ async function startHarness() {
     __dirname: root, require: name => modules[name] ?? require(name), process: fakeProcess,
     Date: class extends Date { static now() { return clock; } },
     setInterval: callback => { tick = callback; },
+    setTimeout: (callback, delay) => {
+      const timer = { callback, dueAt: clock + delay };
+      timers.add(timer);
+      return timer;
+    },
+    clearTimeout: timer => { timers.delete(timer); },
     console: { log() {}, error: message => assert.fail(message) },
   });
   await flush();
   return {
     client, guild, lookups, sessions,
-    elapse: ms => { clock += ms; tick(); },
+    elapse(ms) {
+      clock += ms;
+      for (const timer of timers) {
+        if (timer.dueAt <= clock) {
+          timers.delete(timer);
+          timer.callback();
+        }
+      }
+      tick();
+    },
     voiceUpdate(previous, next) {
       client.emit(Events.VoiceStateUpdate, { channelId: previous }, {
         id: ids.listener, guild, channelId: next,
@@ -93,13 +110,17 @@ async function startHarness() {
   };
 }
 
-function assertStopped(session) {
+function assertPaused(session) {
   assert.equal(session.capturing, false);
   assert.equal(session.player.state.status, AudioPlayerStatus.Idle);
+}
+
+function assertStopped(session) {
+  assertPaused(session);
   assert.equal(session.connection.state.status, VoiceConnectionStatus.Destroyed);
 }
 
-test('stops playback on a gateway disconnect and waits for fresh presence after recovery', async () => {
+test('pauses on a gateway disconnect and leaves as soon as absence is confirmed', async () => {
   const bot = await startHarness();
   assert.equal(bot.sessions.length, 0);
   await bot.confirm(ids.channel);
@@ -107,7 +128,8 @@ test('stops playback on a gateway disconnect and waits for fresh presence after 
   assert.equal(bot.sessions[0].capturing, true);
 
   bot.client.emit(Events.ShardDisconnect, { code: 1006 });
-  assertStopped(bot.sessions[0]);
+  assertPaused(bot.sessions[0]);
+  assert.equal(bot.sessions[0].connection.state.status, VoiceConnectionStatus.Ready);
   bot.voiceUpdate(ids.channel, null);
   bot.elapse(1000);
   assert.equal(bot.lookups.length, 0);
@@ -117,12 +139,49 @@ test('stops playback on a gateway disconnect and waits for fresh presence after 
   bot.lookups.shift().reject({ code: RESTJSONErrorCodes.UnknownVoiceState });
   await flush();
   assert.equal(bot.sessions.length, 1);
+  assertStopped(bot.sessions[0]);
 
   bot.voiceUpdate(null, ids.channel);
   assert.equal(bot.sessions.length, 2);
   assert.equal(bot.sessions[1].capturing, true);
   bot.voiceUpdate(ids.channel, null);
   assertStopped(bot.sessions[1]);
+});
+
+test('resumes on the existing voice connection when presence is verified within four seconds', async () => {
+  const bot = await startHarness();
+  await bot.confirm(ids.channel);
+  const session = bot.sessions[0];
+  bot.client.emit(Events.ShardDisconnect, { code: 1006 });
+  assertPaused(session);
+  bot.elapse(900);
+
+  bot.client.emit(Events.ShardResume);
+  assertPaused(session);
+  await bot.confirm(ids.channel);
+  bot.elapse(4000);
+  assert.equal(bot.sessions.length, 1);
+  assert.equal(session.connection.state.status, VoiceConnectionStatus.Ready);
+  assert.equal(session.capturing, true);
+});
+
+test('leaves after four seconds if presence is still unverified, even if the gateway reconnected', async () => {
+  const bot = await startHarness();
+  await bot.confirm(ids.channel);
+  const session = bot.sessions[0];
+  bot.client.emit(Events.ShardDisconnect, { code: 1006 });
+  bot.elapse(3500);
+  bot.client.emit(Events.ShardResume);
+  bot.elapse(499);
+  assertPaused(session);
+  assert.equal(session.connection.state.status, VoiceConnectionStatus.Ready);
+  bot.elapse(1);
+  assertStopped(session);
+  assert.equal(bot.sessions.length, 1);
+
+  await bot.confirm(ids.channel);
+  assert.equal(bot.sessions.length, 2);
+  assert.equal(bot.sessions[1].capturing, true);
 });
 
 test('ignores voice-state lookup results from before a disconnect or a more recent update', async () => {

@@ -10,6 +10,7 @@ const { startAudio } = require('./audio.cjs');
 const token = process.env.PC_AUDIO_BOT_TOKEN;
 const channelId = process.env.PC_AUDIO_CHANNEL_ID;
 const logPath = join(process.env.LOCALAPPDATA ?? __dirname, 'DiscordPcAudioBridge', 'diagnostics.log');
+const GATEWAY_LEAVE_GRACE_MS = 4000;
 delete process.env.PC_AUDIO_BOT_TOKEN;
 
 function diagnostic(message, cause) {
@@ -38,19 +39,35 @@ async function run() {
   let retryPresenceAfter = 0;
   let session;
   let interval;
+  let gatewayLeaveTimer;
   let retryAfter = 0;
   let closing = false;
   let gatewayAvailable = true;
 
+  function pauseAudio(current) {
+    const stopCapture = current.stopAudio;
+    current.stopAudio = undefined;
+    try {
+      current.player.stop(true);
+    } finally {
+      stopCapture?.();
+    }
+  }
+
+  function cancelGatewayLeave() {
+    clearTimeout(gatewayLeaveTimer);
+    gatewayLeaveTimer = undefined;
+  }
+
   function stop() {
+    cancelGatewayLeave();
     const current = session;
     session = undefined;
     if (!current) return;
-    current.player.stop(true);
     try {
-      if (current.connection.state.status !== VoiceConnectionStatus.Destroyed) current.connection.destroy();
+      pauseAudio(current);
     } finally {
-      current.stopAudio?.();
+      if (current.connection.state.status !== VoiceConnectionStatus.Destroyed) current.connection.destroy();
     }
   }
 
@@ -71,7 +88,6 @@ async function run() {
     listenerChannelId = undefined;
     presenceCheck = undefined;
     retryPresenceAfter = 0;
-    stop();
   }
 
   async function confirmPresence() {
@@ -90,6 +106,7 @@ async function run() {
     presenceCheck = undefined;
     if (!canStream()) {
       invalidatePresence();
+      stop();
       return;
     }
     if (failure) {
@@ -138,11 +155,8 @@ async function run() {
   function restartAudio(current, error) {
     if (session !== current || !current.stopAudio) return;
     diagnostic('Windows audio capture interrupted.', error);
-    const stopAudio = current.stopAudio;
-    current.stopAudio = undefined;
     current.retryAudioAfter = Date.now() + 1000;
-    stopAudio();
-    current.player.stop(true);
+    pauseAudio(current);
   }
 
   function capture(current) {
@@ -160,9 +174,10 @@ async function run() {
   }
 
   function reconcile() {
-    if (!channel || !listenerId || closing) return;
+    if (!channel || !listenerId || closing || !gatewayAvailable) return;
     if (!canStream()) {
       invalidatePresence();
+      stop();
       return;
     }
     if (listenerChannelId === undefined) {
@@ -179,6 +194,7 @@ async function run() {
       stop();
       return;
     }
+    cancelGatewayLeave();
     const now = Date.now();
     if (!session && now >= retryAfter) {
       connect();
@@ -233,6 +249,7 @@ async function run() {
   client.on(Events.GuildUnavailable, guild => {
     if (guild.id !== channel?.guildId) return;
     invalidatePresence();
+    stop();
     diagnostic('Discord guild unavailable.');
   });
   client.on(Events.GuildAvailable, guild => {
@@ -249,9 +266,14 @@ async function run() {
   function gatewayLost(event) {
     if (!gatewayAvailable) return;
     gatewayAvailable = false;
-    const wasStreaming = Boolean(session);
     invalidatePresence();
-    if (wasStreaming) diagnostic(`Discord gateway interrupted${event?.code ? ` (code ${event.code})` : ''}.`);
+    if (!session || gatewayLeaveTimer !== undefined) return;
+    pauseAudio(session);
+    gatewayLeaveTimer = setTimeout(() => {
+      stop();
+      diagnostic('Discord gateway grace period expired. Left voice.');
+    }, GATEWAY_LEAVE_GRACE_MS);
+    diagnostic(`Discord gateway interrupted${event?.code ? ` (code ${event.code})` : ''}.`);
   }
   function gatewayRestored() {
     if (!gatewayAvailable && listenerPresent) diagnostic('Discord gateway recovered.');
